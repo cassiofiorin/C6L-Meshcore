@@ -3,6 +3,10 @@
 
 UnitC6LBoard board;
 
+// Set once radio_init() has configured the SPI bus; a display sharing that bus
+// waits for it instead of calling spi.begin() itself.
+static bool spi_ready = false;
+
 #if defined(P_LORA_SCLK)
   SPIClass spi(0);  // Not static - shared with the display when one is configured
   RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY, spi);
@@ -17,8 +21,10 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
 SensorManager sensors;
 
 #ifdef DISPLAY_CLASS
+  // radio_init() owns the shared SPI bus; the display waits for this flag.
   DISPLAY_CLASS display(&spi, DISPLAY_WIDTH, DISPLAY_HEIGHT,
-                        DISPLAY_DC, DISPLAY_RST, DISPLAY_CS);
+                        DISPLAY_DC, DISPLAY_RST, DISPLAY_CS, &spi_ready);
+  UITask ui_task(&board, &display);
 #endif
 
 bool radio_init() {
@@ -27,8 +33,10 @@ bool radio_init() {
 
 #if defined(P_LORA_SCLK)
   spi.begin(P_LORA_SCLK, P_LORA_MISO, P_LORA_MOSI);
+  spi_ready = true;
   return radio.std_init(&spi);
 #else
+  spi_ready = true;
   return radio.std_init();
 #endif
 }
