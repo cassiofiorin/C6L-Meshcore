@@ -1,0 +1,1121 @@
+diff --git a/merge-bin.py b/merge-bin.py
+index e125afd..c54006d 100644
+--- a/merge-bin.py
++++ b/merge-bin.py
+@@ -17,6 +17,7 @@ def merge_bin_action(source, target, env):
+         "$ESP32_APP_OFFSET",
+         source[0].get_abspath(),
+     ]
++    flash_images = [f'"{img}"' if img.startswith("/") else img for img in flash_images]
+     merge_cmd = " ".join(
+         [
+             '"$PYTHONEXE"',
+@@ -24,8 +25,8 @@ def merge_bin_action(source, target, env):
+             "--chip",
+             board_config.get("build.mcu", "esp32"),
+             "merge_bin",
+-            "-o",
+-            merged_bin,
++            "--output",
++            f'"{merged_bin}"',
+             "--flash_mode",
+             board_config.get("build.flash_mode", "dio"),
+             "--flash_freq",
+diff --git a/src/helpers/ui/SSD1306SPIDisplay.cpp b/src/helpers/ui/SSD1306SPIDisplay.cpp
+new file mode 100644
+index 0000000..3510f7a
+--- /dev/null
++++ b/src/helpers/ui/SSD1306SPIDisplay.cpp
+@@ -0,0 +1,126 @@
++#include "SSD1306SPIDisplay.h"
++
++// Color scheme (monochrome OLED)
++ColorVal UIColor::window_bkg = SSD1306_BLACK;
++ColorVal UIColor::title_bkg = SSD1306_BLACK;
++ColorVal UIColor::title_txt = SSD1306_WHITE;
++ColorVal UIColor::primary_txt = SSD1306_WHITE;
++ColorVal UIColor::secondary_txt = SSD1306_WHITE;
++ColorVal UIColor::warning_txt = SSD1306_WHITE;
++ColorVal UIColor::popup_bkg = SSD1306_BLACK;
++ColorVal UIColor::popup_txt = SSD1306_WHITE;
++ColorVal UIColor::corp_blue = SSD1306_WHITE;
++
++// Check if SPI is ready (set by radio_init in target.cpp)
++#if defined(P_LORA_SCLK)
++  extern bool spi_initialized;
++#else
++  static bool spi_initialized = true;  // Assume ready if no custom SPI
++#endif
++
++bool SSD1306SPIDisplay::begin() {
++  // Defer actual initialization - SPI may not be ready yet.
++  // Real init happens in lazyInit() on first use (after radio_init()).
++  return true;
++}
++
++bool SSD1306SPIDisplay::lazyInit() {
++  if (_initialized) return true;
++  if (!spi_initialized) {
++    return false;
++  }
++
++#ifdef DISPLAY_ROTATION
++  display.setRotation(DISPLAY_ROTATION);
++#endif
++  // Pass periphBegin=false to skip spi.begin() since radio_init() already did it
++  if (!display.begin(SSD1306_SWITCHCAPVCC, 0, true, false)) {
++    Serial.println("SSD1306: display.begin() FAILED");
++    return false;
++  }
++
++  // Fix for 64x48 displays: Adafruit library lacks this case and defaults
++  // to comPins=0x02 (sequential). Displays taller than 32px need 0x12
++  // (alternative COM pin config) or the output is garbled.
++#if defined(DISPLAY_WIDTH) && defined(DISPLAY_HEIGHT)
++#if (DISPLAY_WIDTH == 64) && (DISPLAY_HEIGHT == 48)
++  display.ssd1306_command(SSD1306_SETCOMPINS);
++  display.ssd1306_command(0x12);
++#endif
++#endif
++
++  display.clearDisplay();
++  display.display();
++  _initialized = true;
++  return true;
++}
++
++void SSD1306SPIDisplay::turnOn() {
++  if (!lazyInit()) return;
++  display.ssd1306_command(SSD1306_DISPLAYON);
++  _isOn = true;
++}
++
++void SSD1306SPIDisplay::turnOff() {
++  if (!lazyInit()) return;
++  display.ssd1306_command(SSD1306_DISPLAYOFF);
++  _isOn = false;
++}
++
++void SSD1306SPIDisplay::clear() {
++  if (!lazyInit()) return;
++  display.clearDisplay();
++  display.display();
++}
++
++void SSD1306SPIDisplay::startFrame(ColorVal bkg) {
++  if (!lazyInit()) return;
++  display.clearDisplay();  // TODO: apply 'bkg'
++  _color = SSD1306_WHITE;
++  display.setTextColor(_color);
++  display.setFont(NULL);  // Default 6x8 font
++  display.setTextSize(1);
++  display.setTextWrap(false);
++  display.cp437(true);
++}
++
++void SSD1306SPIDisplay::setTextSize(int sz) {
++  display.setTextSize(sz);
++}
++
++void SSD1306SPIDisplay::setColor(ColorVal c) {
++  _color = (c != 0) ? SSD1306_WHITE : SSD1306_BLACK;
++  display.setTextColor(_color);
++}
++
++void SSD1306SPIDisplay::setCursor(int x, int y) {
++  display.setCursor(x, y);
++}
++
++void SSD1306SPIDisplay::print(const char* str) {
++  display.print(str);
++}
++
++void SSD1306SPIDisplay::fillRect(int x, int y, int w, int h) {
++  display.fillRect(x, y, w, h, _color);
++}
++
++void SSD1306SPIDisplay::drawRect(int x, int y, int w, int h) {
++  display.drawRect(x, y, w, h, _color);
++}
++
++void SSD1306SPIDisplay::drawXbm(int x, int y, const uint8_t* bits, int w, int h) {
++  display.drawBitmap(x, y, bits, w, h, SSD1306_WHITE);
++}
++
++uint16_t SSD1306SPIDisplay::getTextWidth(const char* str) {
++  int16_t x1, y1;
++  uint16_t w, h;
++  display.getTextBounds(str, 0, 0, &x1, &y1, &w, &h);
++  return w;
++}
++
++void SSD1306SPIDisplay::endFrame() {
++  if (!_initialized) return;
++  display.display();
++}
+diff --git a/src/helpers/ui/SSD1306SPIDisplay.h b/src/helpers/ui/SSD1306SPIDisplay.h
+new file mode 100644
+index 0000000..50c1dee
+--- /dev/null
++++ b/src/helpers/ui/SSD1306SPIDisplay.h
+@@ -0,0 +1,40 @@
++#pragma once
++
++#include "DisplayDriver.h"
++#include <SPI.h>
++#include <Adafruit_GFX.h>
++#define SSD1306_NO_SPLASH
++#include <Adafruit_SSD1306.h>
++
++// SSD1306 over the SPI bus shared with the SX1262 (M5Stack Unit C6L).
++// The display must NOT call spi.begin(): radio_init() owns the bus. Init is
++// therefore deferred until the first use after radio_init() (lazyInit()).
++class SSD1306SPIDisplay : public DisplayDriver {
++  Adafruit_SSD1306 display;
++  bool _isOn;
++  bool _initialized;
++  uint8_t _color;
++
++  bool lazyInit();
++
++public:
++  SSD1306SPIDisplay(SPIClass* spi, int16_t w, int16_t h, int8_t dc, int8_t rst, int8_t cs)
++    : DisplayDriver(w, h), display(w, h, spi, dc, rst, cs) { _isOn = false; _initialized = false; }
++
++  bool begin();
++
++  bool isOn() override { return _isOn; }
++  void turnOn() override;
++  void turnOff() override;
++  void clear() override;
++  void startFrame(ColorVal bkg = UIColor::window_bkg) override;
++  void setTextSize(int sz) override;
++  void setColor(ColorVal c) override;
++  void setCursor(int x, int y) override;
++  void print(const char* str) override;
++  void fillRect(int x, int y, int w, int h) override;
++  void drawRect(int x, int y, int w, int h) override;
++  void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override;
++  uint16_t getTextWidth(const char* str) override;
++  void endFrame() override;
++};
+diff --git a/variants/m5stack_unit_c6l/M5StackUnitC6LBoard.h b/variants/m5stack_unit_c6l/M5StackUnitC6LBoard.h
+new file mode 100644
+index 0000000..f1ec0db
+--- /dev/null
++++ b/variants/m5stack_unit_c6l/M5StackUnitC6LBoard.h
+@@ -0,0 +1,182 @@
++#pragma once
++
++#include <Arduino.h>
++#include <Wire.h>
++#include <esp_ota_ops.h>
++#include <helpers/ESP32Board.h>
++
++// PI4IOE5V6408 I/O expander (I2C address 0x43) - same wiring as Meshtastic's
++// variants/esp32c6/m5stack_unitc6l/variant.cpp
++//   P0 = Button (active low)
++//   P1 = (unused input)
++//   P5 = LNA_EN (LNA Enable)
++//   P6 = ANT_SW (RF Switch)
++//   P7 = NRST (LoRa Reset)
++#define PI4IO_ADDR 0x43
++
++// PI4IO registers
++#define PI4IO_REG_CHIP_RESET 0x01
++#define PI4IO_REG_IO_DIR 0x03
++#define PI4IO_REG_OUT_SET 0x05
++#define PI4IO_REG_OUT_H_IM 0x07
++#define PI4IO_REG_IN_DEF_STA 0x09
++#define PI4IO_REG_PULL_EN 0x0B
++#define PI4IO_REG_PULL_SEL 0x0D
++#define PI4IO_REG_IN_STA 0x0F
++#define PI4IO_REG_INT_MASK 0x11
++#define PI4IO_REG_IRQ_STA 0x13
++
++class M5StackUnitC6LBoard : public ESP32Board {
++private:
++  bool i2c_write_byte(uint8_t addr, uint8_t reg, uint8_t value) {
++    Wire.beginTransmission(addr);
++    Wire.write(reg);
++    Wire.write(value);
++    return Wire.endTransmission() == 0;
++  }
++
++  bool i2c_read_byte(uint8_t addr, uint8_t reg, uint8_t *value) {
++    Wire.beginTransmission(addr);
++    Wire.write(reg);
++    if (Wire.endTransmission() != 0) return false;
++    if (Wire.requestFrom(addr, (uint8_t)1) != 1) return false;
++    if (!Wire.available()) return false;
++    *value = Wire.read();
++    return true;
++  }
++
++  void checkOTASwitch() {
++    // If BOOT button (P0) is held during startup, switch to the other OTA partition
++    if (!isButtonPressed()) return;
++
++    // Button is pressed - wait a moment and confirm it's still held
++    delay(500);
++    if (!isButtonPressed()) return;
++
++    const esp_partition_t* running = esp_ota_get_running_partition();
++    const esp_partition_t* next = esp_ota_get_next_update_partition(running);
++    if (next == NULL) {
++      Serial.println("OTA switch: no other partition found");
++      return;
++    }
++
++    // Verify the other partition has valid firmware
++    esp_app_desc_t app_desc;
++    if (esp_ota_get_partition_description(next, &app_desc) != ESP_OK) {
++      Serial.println("OTA switch: other partition has no valid firmware");
++#ifdef PIN_BUZZER
++      // Error buzzer: three short beeps
++      for (int i = 0; i < 3; i++) {
++        tone(PIN_BUZZER, 200, 100);
++        delay(200);
++      }
++      noTone(PIN_BUZZER);
++#endif
++      return;
++    }
++
++    Serial.printf("OTA switch: %s -> %s\n", running->label, next->label);
++
++#ifdef PIN_BUZZER
++    // Confirmation buzzer: ascending two-tone
++    tone(PIN_BUZZER, 1000, 150);
++    delay(200);
++    tone(PIN_BUZZER, 1500, 150);
++    delay(200);
++    noTone(PIN_BUZZER);
++#endif
++
++    esp_ota_set_boot_partition(next);
++    delay(200);
++    ESP.restart();
++  }
++
++  void initIOExpander() {
++    // Initialize PI4IO I/O expander for LoRa control pins
++    // P5: LNA Enable, P6: RF Switch, P7: LoRa Reset
++    uint8_t in_data;
++
++    // Reset the I/O expander
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_CHIP_RESET, 0xFF);
++    delay(10);
++
++    i2c_read_byte(PI4IO_ADDR, PI4IO_REG_CHIP_RESET, &in_data);
++    delay(10);
++
++    // Set P5, P6, P7 as outputs (0: input, 1: output)
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_IO_DIR, 0b11100000);
++    delay(10);
++
++    // Disable High-Impedance for used pins
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_H_IM, 0b00011100);
++    delay(10);
++
++    // Pull up/down select (0: down, 1: up)
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_PULL_SEL, 0b11100011);
++    delay(10);
++
++    // Pull up/down enable (0: disable, 1: enable)
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_PULL_EN, 0b11100011);
++    delay(10);
++
++    // Default input state for P0, P1 (buttons)
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_IN_DEF_STA, 0b00000011);
++    delay(10);
++
++    // Enable interrupts for P0, P1 (0: enable, 1: disable)
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_INT_MASK, 0b11111100);
++    delay(10);
++
++    // Set P7 (Reset) high, P5 and P6 will be set after
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_SET, 0b10000000);
++    delay(10);
++
++    // Clear IRQ status
++    i2c_read_byte(PI4IO_ADDR, PI4IO_REG_IRQ_STA, &in_data);
++
++    // Enable RF switch (P6 high) and LNA (P5 high)
++    i2c_read_byte(PI4IO_ADDR, PI4IO_REG_OUT_SET, &in_data);
++    in_data |= (1 << 6);  // P6 = RF Switch = HIGH
++    in_data |= (1 << 5);  // P5 = LNA Enable = HIGH
++    i2c_write_byte(PI4IO_ADDR, PI4IO_REG_OUT_SET, in_data);
++  }
++
++public:
++  void begin() {
++    ESP32Board::begin();
++
++    // Initialize I/O expander for LoRa RF control
++    initIOExpander();
++
++#ifdef PIN_BUZZER
++    pinMode(PIN_BUZZER, OUTPUT);
++    digitalWrite(PIN_BUZZER, LOW);
++#endif
++
++    // Check if BOOT button is held to switch firmware
++    checkOTASwitch();
++  }
++
++  const char* getManufacturerName() const override {
++    return "M5Stack Unit C6L";
++  }
++
++  // Read button state from I/O expander P0 (active low)
++  bool isButtonPressed() {
++    uint8_t in_data = 0xFF;  // Default high (button not pressed)
++    if (!i2c_read_byte(PI4IO_ADDR, PI4IO_REG_IN_STA, &in_data)) {
++      return false;  // I2C error, assume not pressed
++    }
++    return !(in_data & 0x01);  // P0 is active low
++  }
++
++#ifdef PIN_BUZZER
++  void playTone(uint16_t frequency, uint16_t duration_ms) {
++    tone(PIN_BUZZER, frequency, duration_ms);
++  }
++
++  void stopTone() {
++    noTone(PIN_BUZZER);
++  }
++#endif
++};
+diff --git a/variants/m5stack_unit_c6l/UnitC6LBoard.cpp b/variants/m5stack_unit_c6l/UnitC6LBoard.cpp
+deleted file mode 100644
+index ab192eb..0000000
+--- a/variants/m5stack_unit_c6l/UnitC6LBoard.cpp
++++ /dev/null
+@@ -1,35 +0,0 @@
+-#include <Arduino.h>
+-#include "target.h"
+-
+-UnitC6LBoard board;
+-
+-#if defined(P_LORA_SCLK)
+-  static SPIClass spi(0);
+-  RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY, spi);
+-#else
+-  RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY);
+-#endif
+-
+-WRAPPER_CLASS radio_driver(radio, board);
+-
+-ESP32RTCClock fallback_clock;
+-AutoDiscoverRTCClock rtc_clock(fallback_clock);
+-SensorManager sensors;
+-
+-bool radio_init() {
+-  fallback_clock.begin();
+-  rtc_clock.begin(Wire);
+-
+-#if defined(P_LORA_SCLK)
+-  spi.begin(P_LORA_SCLK, P_LORA_MISO, P_LORA_MOSI);
+-  return radio.std_init(&spi);
+-#else
+-  return radio.std_init();
+-#endif
+-}
+-
+-mesh::LocalIdentity radio_new_identity() {
+-  RadioNoiseListener rng(radio);
+-  return mesh::LocalIdentity(&rng);  // create new random identity
+-}
+-
+diff --git a/variants/m5stack_unit_c6l/UnitC6LBoard.h b/variants/m5stack_unit_c6l/UnitC6LBoard.h
+deleted file mode 100644
+index a4ea3ee..0000000
+--- a/variants/m5stack_unit_c6l/UnitC6LBoard.h
++++ /dev/null
+@@ -1,15 +0,0 @@
+-#pragma once
+-
+-#include <Arduino.h>
+-#include <helpers/ESP32Board.h>
+-
+-class UnitC6LBoard : public ESP32Board {
+-public:
+-  void begin() {
+-    ESP32Board::begin();
+-  }
+-
+-  const char* getManufacturerName() const override {
+-    return "Unit C6L";
+-  }
+-};
+diff --git a/variants/m5stack_unit_c6l/companion/UITask.cpp b/variants/m5stack_unit_c6l/companion/UITask.cpp
+new file mode 100644
+index 0000000..a921ae8
+--- /dev/null
++++ b/variants/m5stack_unit_c6l/companion/UITask.cpp
+@@ -0,0 +1,121 @@
++// C6L companion UI for the 64x48 SSD1306 display.
++
++#include "UITask.h"
++#include <Arduino.h>
++#include <target.h>
++
++#define AUTO_OFF_MILLIS      30000  // 30 seconds
++#define BOOT_SCREEN_MILLIS   2500   // 2.5 seconds
++
++void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs) {
++  _display = display;
++  _sensors = sensors;
++  _node_prefs = node_prefs;
++  _started_at = millis();
++  _auto_off = millis() + AUTO_OFF_MILLIS;
++  _next_refresh = 0;
++  if (_display != NULL) {
++    _display->turnOn();
++  }
++}
++
++void UITask::renderCurrScreen() {
++  char tmp[64];
++  int w = _display->width();
++
++  if (millis() < _started_at + BOOT_SCREEN_MILLIS) {
++    _display->setColor(UIColor::primary_txt);
++    _display->setTextSize(1);
++    _display->drawTextCentered(w / 2, 4, "MeshCore");
++    _display->drawTextCentered(w / 2, 18, "Companion");
++    _display->drawTextCentered(w / 2, 32, "v1.18.0");
++    return;
++  }
++
++  _display->setTextSize(1);
++  _display->setColor(UIColor::primary_txt);
++
++  // Line 1: node name
++  _display->drawTextEllipsized(0, 0, w, _node_prefs->node_name);
++
++  // Line 2: frequency + SF
++  snprintf(tmp, sizeof(tmp), "%.3f SF%d", _node_prefs->freq, _node_prefs->sf);
++  _display->setCursor(0, 10);
++  _display->print(tmp);
++
++  // Line 3: BW + CR
++  snprintf(tmp, sizeof(tmp), "BW%.1f CR%d", _node_prefs->bw, _node_prefs->cr);
++  _display->setCursor(0, 20);
++  _display->print(tmp);
++
++  // Line 4: transport + battery
++  const char* link = hasConnection() ? (isBluetoothEnabled() ? "BLE" : "USB") : "----";
++  snprintf(tmp, sizeof(tmp), "%s %.2fV", link, getBattMilliVolts() / 1000.0f);
++  _display->setCursor(0, 30);
++  _display->print(tmp);
++
++  // Line 5: alert or message count
++  if (_alert[0] != 0 && millis() < _alert_expiry) {
++    _display->drawTextEllipsized(0, 40, w, _alert);
++  } else {
++    snprintf(tmp, sizeof(tmp), "Msg: %d", _msgcount);
++    _display->setCursor(0, 40);
++    _display->print(tmp);
++  }
++}
++
++void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) {
++  _msgcount++;
++  snprintf(_alert, sizeof(_alert), "%.20s", from.name);
++  _alert_expiry = millis() + 4000;
++  if (_display != NULL) {
++    _display->turnOn();
++  }
++  _auto_off = millis() + AUTO_OFF_MILLIS;
++}
++
++void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) {
++  _msgcount++;
++  snprintf(_alert, sizeof(_alert), "#%s", channel_details.name);
++  _alert_expiry = millis() + 4000;
++  if (_display != NULL) {
++    _display->turnOn();
++  }
++  _auto_off = millis() + AUTO_OFF_MILLIS;
++}
++
++void UITask::onQueueSizeChanged(int offline_queue_size) {
++  _msgcount = offline_queue_size;
++}
++
++void UITask::notify(UIEventType t) {
++  _auto_off = millis() + AUTO_OFF_MILLIS;
++}
++
++void UITask::loop() {
++  if (_display == NULL || _node_prefs == NULL) return;
++
++  // C6L button is on the I2C expander (PI4IO P0)
++  static unsigned long next_btn_check = 0;
++  if (millis() >= next_btn_check) {
++    if (board.isButtonPressed()) {
++      if (!_display->isOn()) {
++        _display->turnOn();
++      }
++      _auto_off = millis() + AUTO_OFF_MILLIS;
++    }
++    next_btn_check = millis() + 200;
++  }
++
++  if (_display->isOn()) {
++    if (millis() >= _next_refresh) {
++      _display->startFrame();
++      renderCurrScreen();
++      _display->endFrame();
++      _next_refresh = millis() + 250;
++    }
++    if (millis() > _auto_off) {
++      _display->turnOff();
++    }
++  }
++}
+diff --git a/variants/m5stack_unit_c6l/companion/UITask.h b/variants/m5stack_unit_c6l/companion/UITask.h
+new file mode 100644
+index 0000000..d4c78bf
+--- /dev/null
++++ b/variants/m5stack_unit_c6l/companion/UITask.h
+@@ -0,0 +1,43 @@
++#pragma once
++
++#include <MeshCore.h>
++#include <helpers/ui/DisplayDriver.h>
++#include <helpers/SensorManager.h>
++#include <helpers/MultiSerialInterface.h>
++#include <Arduino.h>
++
++#include "AbstractUITask.h"
++#include "NodePrefs.h"
++
++// Minimal companion UI for the 64x48 SSD1306 (M5Stack Unit C6L).
++class UITask : public AbstractUITask {
++  DisplayDriver* _display;
++  SensorManager* _sensors;
++  NodePrefs* _node_prefs;
++  unsigned long _next_refresh, _auto_off, _started_at, _alert_expiry;
++  int _msgcount;
++  char _alert[64];
++
++  void renderCurrScreen();
++
++public:
++  UITask(mesh::MainBoard* board, MultiSerialInterface* serial) : AbstractUITask(board, serial) {
++    _display = NULL;
++    _sensors = NULL;
++    _node_prefs = NULL;
++    _next_refresh = _auto_off = _started_at = _alert_expiry = 0;
++    _msgcount = 0;
++    _alert[0] = 0;
++  }
++
++  void begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs);
++
++  // MyMesh::Listener
++  void onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t txt_type, uint32_t sender_timestamp, const char* text) override;
++  void onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) override;
++  void onQueueSizeChanged(int offline_queue_size) override;
++
++  // from AbstractUITask
++  void notify(UIEventType t = UIEventType::none) override;
++  void loop() override;
++};
+diff --git a/variants/m5stack_unit_c6l/platformio.ini b/variants/m5stack_unit_c6l/platformio.ini
+index ea4d852..a5b416f 100644
+--- a/variants/m5stack_unit_c6l/platformio.ini
++++ b/variants/m5stack_unit_c6l/platformio.ini
+@@ -1,4 +1,16 @@
+-[M5Stack_Unit_C6L]
++; M5Stack Unit C6L (ESP32-C6 + SX1262 + SSD1306 64x48)
++;
++; Pins follow the most recent Meshtastic variant (variants/esp32c6/m5stack_unitc6l):
++;   SPI2: SCK 20, MISO 22, MOSI 21 (shared by SX1262 and the OLED)
++;   SX1262: NSS 23, DIO1 7, BUSY 19, RESET via PI4IO P7
++;   PI4IOE5V6408 @0x43 (I2C SDA 10 / SCL 8): P0 button, P5 LNA_EN, P6 ANT_SW, P7 NRST
++;   OLED: CS 6, DC 18, RST 15
++;   WS2812C on GPIO2, buzzer on GPIO11, Grove on GPIO4/5
++;
++; NOTE: Do NOT use P_LORA_TX_LED=15 or SX126X_RXEN=5 (they collide with the
++; OLED reset and the Grove/GPS TX pin, respectively).
++
++[m5stack_unit_c6l]
+ extends = esp32c6_base
+ board = esp32-c6-devkitm-1
+ board_build.partitions = min_spiffs.csv ; get around 4mb flash limit
+@@ -7,7 +19,7 @@ build_flags =
+   ${esp32c6_base.build_flags}
+   ${sensor_base.build_flags}
+   -I variants/m5stack_unit_c6l
+-  -D P_LORA_TX_LED=15
++  -D P_LORA_TX_NEOPIXEL_LED=2
+   -D P_LORA_SCLK=20
+   -D P_LORA_MISO=22
+   -D P_LORA_MOSI=21
+@@ -16,11 +28,14 @@ build_flags =
+   -D P_LORA_BUSY=19
+   -D P_LORA_RESET=-1
+   -D PIN_BUZZER=11
+-  -D PIN_BOARD_SDA=16
+-  -D PIN_BOARD_SCL=17
+-  -D SX126X_RXEN=5
++  -D PIN_BOARD_SDA=10
++  -D PIN_BOARD_SCL=8
++  ; Serial must be the USB-CDC (USB-Serial/JTAG) port, not UART0: the USB port
++  ; is the only accessible console on this unit.
++  -D ARDUINO_USB_MODE=1
++  -D ARDUINO_USB_CDC_ON_BOOT=1
+   -D SX126X_DIO2_AS_RF_SWITCH=true
+-  -D SX126X_DIO3_TCXO_VOLTAGE=1.8
++  -D SX126X_DIO3_TCXO_VOLTAGE=3.0
+   -D SX126X_CURRENT_LIMIT=140
+   -D SX126X_RX_BOOSTED_GAIN=1
+   -D USE_SX1262
+@@ -32,83 +47,129 @@ build_flags =
+   -D GPS_TX=5
+ build_src_filter = ${esp32c6_base.build_src_filter}
+   +<../variants/m5stack_unit_c6l>
+-  +<UnitC6LBoard.cpp>
++  -<../variants/m5stack_unit_c6l/companion/>
++  -<../variants/m5stack_unit_c6l/repeater/>
+ lib_deps =
+   ${esp32c6_base.lib_deps}
+   ${sensor_base.lib_deps}
+ 
+-[env:M5Stack_Unit_C6L_repeater]
+-extends = M5Stack_Unit_C6L
+-build_src_filter = ${M5Stack_Unit_C6L.build_src_filter}
+-  +<../examples/simple_repeater/*.cpp>
+-build_flags =
+-  ${M5Stack_Unit_C6L.build_flags}
+-  -D ADVERT_NAME='"Unit C6L Repeater"'
+-  -D ADVERT_LAT=0.0
+-  -D ADVERT_LON=0.0
+-  -D ADMIN_PASSWORD='"password"'
+-  -D MAX_NEIGHBOURS=50
+-;  -D MESH_PACKET_LOGGING=1
+-;  -D MESH_DEBUG=1
+-lib_deps =
+-  ${M5Stack_Unit_C6L.lib_deps}
+-;  ${esp32_ota.lib_deps}
+-
+-[env:M5Stack_Unit_C6L_room_server]
+-extends = M5Stack_Unit_C6L
+-build_src_filter = ${M5Stack_Unit_C6L.build_src_filter}
+-  +<../examples/simple_room_server>
+-build_flags =
+-  ${M5Stack_Unit_C6L.build_flags}
+-  -D ADVERT_NAME='"Unit C6L Room"'
+-  -D ADVERT_LAT=0.0
+-  -D ADVERT_LON=0.0
+-  -D ADMIN_PASSWORD='"password"'
+-  -D ROOM_PASSWORD='"hello"'
+-;  -D MESH_PACKET_LOGGING=1
+-;  -D MESH_DEBUG=1
+-lib_deps =
+-  ${M5Stack_Unit_C6L.lib_deps}
+-;  ${esp32_ota.lib_deps}
+-
+-[env:M5Stack_Unit_C6L_companion_radio_ble]
+-extends = M5Stack_Unit_C6L
+-build_flags = ${M5Stack_Unit_C6L.build_flags}
++; ---------------------------------------------------------------------------
++; Companion radio (USB serial) - display enabled
++; ---------------------------------------------------------------------------
++[env:m5stack_unit_c6l_companion_radio_usb]
++extends = m5stack_unit_c6l
++build_flags = ${m5stack_unit_c6l.build_flags}
+   -D MAX_CONTACTS=350
+   -D MAX_GROUP_CHANNELS=40
+-  -D BLE_PIN_CODE=123456
+-  -D BLE_DEBUG_LOGGING=1
+   -D OFFLINE_QUEUE_SIZE=256
+-;  -D MESH_PACKET_LOGGING=1
+-;  -D MESH_DEBUG=1
+-build_src_filter = ${M5Stack_Unit_C6L.build_src_filter}
++  -D ARDUINO_USB_CDC_ON_BOOT=1
++  -D ARDUINO_USB_MODE=1
++  -D ENABLE_USB_INTERFACE
++  -I variants/m5stack_unit_c6l/companion
++  -I examples/companion_radio
++  -D DISPLAY_CLASS=SSD1306SPIDisplay
++  -D DISPLAY_CS=6
++  -D DISPLAY_DC=18
++  -D DISPLAY_RST=15
++  -D DISPLAY_WIDTH=64
++  -D DISPLAY_HEIGHT=48
++  -D DISPLAY_ROTATION=2
++build_src_filter = ${m5stack_unit_c6l.build_src_filter}
+   +<helpers/esp32/*.cpp>
+   -<helpers/esp32/ESPNOWRadio.cpp>
+-  +<../examples/companion_radio/*.cpp>
++  +<helpers/ui/SSD1306SPIDisplay.cpp>
++  +<../examples/companion_radio/main.cpp>
++  +<../examples/companion_radio/MyMesh.cpp>
++  +<../examples/companion_radio/DataStore.cpp>
++  +<../variants/m5stack_unit_c6l/companion/UITask.cpp>
+ lib_deps =
+-  ${M5Stack_Unit_C6L.lib_deps}
++  ${m5stack_unit_c6l.lib_deps}
+   densaugeo/base64 @ ~1.4.0
+   end2endzone/NonBlockingRTTTL@^1.3.0
++  adafruit/Adafruit SSD1306 @ ^2.5.13
++  adafruit/Adafruit BusIO @ ^1.16.1
+ 
+-[env:M5Stack_Unit_C6L_companion_radio_usb]
+-extends = M5Stack_Unit_C6L
+-build_flags = ${M5Stack_Unit_C6L.build_flags}
++; ---------------------------------------------------------------------------
++; Companion radio (BLE) - display enabled
++; ---------------------------------------------------------------------------
++[env:m5stack_unit_c6l_companion_radio_ble]
++extends = m5stack_unit_c6l
++build_flags = ${m5stack_unit_c6l.build_flags}
+   -D MAX_CONTACTS=350
+   -D MAX_GROUP_CHANNELS=40
++  -D BLE_PIN_CODE=123456
++  -D BLE_DEBUG_LOGGING=1
+   -D OFFLINE_QUEUE_SIZE=256
+-  -D ARDUINO_USB_CDC_ON_BOOT=1
+-  -D ARDUINO_USB_MODE=1
+-  -D ENABLE_USB_INTERFACE
+-build_src_filter = ${M5Stack_Unit_C6L.build_src_filter}
++  -I variants/m5stack_unit_c6l/companion
++  -I examples/companion_radio
++  -D DISPLAY_CLASS=SSD1306SPIDisplay
++  -D DISPLAY_CS=6
++  -D DISPLAY_DC=18
++  -D DISPLAY_RST=15
++  -D DISPLAY_WIDTH=64
++  -D DISPLAY_HEIGHT=48
++  -D DISPLAY_ROTATION=2
++build_src_filter = ${m5stack_unit_c6l.build_src_filter}
+   +<helpers/esp32/*.cpp>
+   -<helpers/esp32/ESPNOWRadio.cpp>
+-  +<../examples/companion_radio/*.cpp>
++  +<helpers/ui/SSD1306SPIDisplay.cpp>
++  +<../examples/companion_radio/main.cpp>
++  +<../examples/companion_radio/MyMesh.cpp>
++  +<../examples/companion_radio/DataStore.cpp>
++  +<../variants/m5stack_unit_c6l/companion/UITask.cpp>
+ lib_deps =
+-  ${M5Stack_Unit_C6L.lib_deps}
++  ${m5stack_unit_c6l.lib_deps}
+   densaugeo/base64 @ ~1.4.0
+   end2endzone/NonBlockingRTTTL@^1.3.0
++  adafruit/Adafruit SSD1306 @ ^2.5.13
++  adafruit/Adafruit BusIO @ ^1.16.1
+ 
+-[env:M5Stack_Unit_C6L_kiss_modem]
+-extends = M5Stack_Unit_C6L
+-build_src_filter = ${M5Stack_Unit_C6L.build_src_filter}
+-  +<../examples/kiss_modem/>
++; ---------------------------------------------------------------------------
++; Repeater - display enabled (custom 64x48 UI)
++; ---------------------------------------------------------------------------
++[env:m5stack_unit_c6l_repeater]
++extends = m5stack_unit_c6l
++build_flags = ${m5stack_unit_c6l.build_flags}
++  -D ADVERT_NAME='"Unit C6L Repeater"'
++  -D ADVERT_LAT=0.0
++  -D ADVERT_LON=0.0
++  -D ADMIN_PASSWORD='"password"'
++  -D MAX_NEIGHBOURS=50
++  ; variant-specific UITask.h first: it swaps drawTextEllipsized for the
++  ; 64x48 marquee (see variants/.../repeater/UITask.cpp)
++  -I variants/m5stack_unit_c6l/repeater
++  -I examples/simple_repeater
++  -D DISPLAY_CLASS=SSD1306SPIDisplay
++  -D DISPLAY_CS=6
++  -D DISPLAY_DC=18
++  -D DISPLAY_RST=15
++  -D DISPLAY_WIDTH=64
++  -D DISPLAY_HEIGHT=48
++  -D DISPLAY_ROTATION=2
++build_src_filter = ${m5stack_unit_c6l.build_src_filter}
++  +<helpers/ui/SSD1306SPIDisplay.cpp>
++  +<../examples/simple_repeater/main.cpp>
++  +<../examples/simple_repeater/MyMesh.cpp>
++  +<../variants/m5stack_unit_c6l/repeater/UITask.cpp>
++lib_deps =
++  ${m5stack_unit_c6l.lib_deps}
++  adafruit/Adafruit SSD1306 @ ^2.5.13
++  adafruit/Adafruit BusIO @ ^1.16.1
++
++; ---------------------------------------------------------------------------
++; Room server (headless)
++; ---------------------------------------------------------------------------
++[env:m5stack_unit_c6l_room_server]
++extends = m5stack_unit_c6l
++build_src_filter = ${m5stack_unit_c6l.build_src_filter}
++  +<../examples/simple_room_server/main.cpp>
++  +<../examples/simple_room_server/MyMesh.cpp>
++build_flags =
++  ${m5stack_unit_c6l.build_flags}
++  -D ADVERT_NAME='"Unit C6L Room"'
++  -D ADVERT_LAT=0.0
++  -D ADVERT_LON=0.0
++  -D ADMIN_PASSWORD='"password"'
++  -D ROOM_PASSWORD='"hello"'
++lib_deps =
++  ${m5stack_unit_c6l.lib_deps}
+diff --git a/variants/m5stack_unit_c6l/repeater/UITask.cpp b/variants/m5stack_unit_c6l/repeater/UITask.cpp
+new file mode 100644
+index 0000000..a8f4fff
+--- /dev/null
++++ b/variants/m5stack_unit_c6l/repeater/UITask.cpp
+@@ -0,0 +1,134 @@
++// C6L-specific repeater UITask for the 64x48 SSD1306 display.
++// Replaces examples/simple_repeater/UITask.cpp via build_src_filter.
++//
++// 64 px of width fits only ~10 characters at text size 1, so long strings
++// (node name, version+build date) are drawn as a horizontal marquee: hold,
++// scroll left to the last character, hold, then jump back.
++
++#include "UITask.h"
++#include <Arduino.h>
++#include <helpers/CommonCLI.h>
++#include <target.h>
++
++#define AUTO_OFF_MILLIS      20000  // 20 seconds
++#define BOOT_SCREEN_MILLIS   3000   // 3 seconds
++
++#define REFRESH_MILLIS       80     // frame rate while the screen is on
++#define MARQUEE_HOLD_MS      1200   // pause at both ends of the text
++#define MARQUEE_STEP_MS      80     // one pixel per step
++#define MARQUEE_GAP_PX       16     // blank gap before the text loops
++
++void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version) {
++  _prevBtnState = HIGH;
++  _auto_off = millis() + AUTO_OFF_MILLIS;
++  _started_at = millis();
++  _node_prefs = node_prefs;
++  _display->turnOn();
++
++  // strip off dash and commit hash by changing dash to null terminator
++  // e.g: v1.2.3-abcdef -> v1.2.3
++  char version[16];
++  strncpy(version, firmware_version, sizeof(version) - 1);
++  version[sizeof(version) - 1] = '\0';
++  char* dash = strchr(version, '-');
++  if (dash) *dash = '\0';
++
++  // v1.2.3 (1 Jan 2025)
++  snprintf(_version_info, sizeof(_version_info), "%s (%s)", version, build_date);
++}
++
++// Draw a single line at (x,y); if it is wider than `avail` it scrolls.
++// `elapsed` is shared by all lines so the marquees move together.
++void UITask::drawScrollLine(int x, int y, int avail, const char* text, unsigned long elapsed) {
++  int tw = _display->getTextWidth(text);
++  int off = 0;
++
++  if (tw > avail) {
++    int max_off = tw - avail + MARQUEE_GAP_PX;
++    unsigned long cycle = 2UL * MARQUEE_HOLD_MS + (unsigned long)max_off * MARQUEE_STEP_MS;
++    unsigned long t = elapsed % cycle;
++    if (t >= MARQUEE_HOLD_MS) {
++      t -= MARQUEE_HOLD_MS;
++      off = (int)(t / MARQUEE_STEP_MS);
++      if (off > max_off) off = max_off;
++    }
++  }
++
++  _display->setCursor(x - off, y);
++  _display->print(text);
++}
++
++void UITask::renderCurrScreen() {
++  char tmp[80];
++  int w = _display->width();
++
++  if (millis() < _started_at + BOOT_SCREEN_MILLIS) {  // boot screen
++    _display->setColor(UIColor::primary_txt);
++    _display->setTextSize(1);
++    _display->drawTextCentered(w / 2, 4, "MeshCore");
++
++    char short_ver[16];
++    strncpy(short_ver, _version_info, sizeof(short_ver) - 1);
++    short_ver[sizeof(short_ver) - 1] = '\0';
++    char* paren = strchr(short_ver, ' ');
++    if (paren) *paren = '\0';
++    _display->drawTextCentered(w / 2, 18, short_ver);
++    _display->drawTextCentered(w / 2, 32, "Repeater");
++    return;
++  }
++
++  _display->setTextSize(1);
++  _display->setColor(UIColor::primary_txt);
++
++  unsigned long elapsed = millis() - _started_at;
++
++  // Line 1: node name (y=0) - usually too long, scrolls
++  drawScrollLine(0, 0, w, _node_prefs->node_name, elapsed);
++
++  // Line 2: frequency (y=10), e.g. "923.125"
++  snprintf(tmp, sizeof(tmp), "%.3f", _node_prefs->freq);
++  drawScrollLine(0, 10, w, tmp, elapsed);
++
++  // Line 3: SF and BW (y=20), e.g. "SF8 BW62.5"
++  snprintf(tmp, sizeof(tmp), "SF%d BW%.1f", _node_prefs->sf, _node_prefs->bw);
++  drawScrollLine(0, 20, w, tmp, elapsed);
++
++  // Line 4: CR and battery (y=30), e.g. "CR8 3.9V" (no ADC on this unit -> "USB")
++  uint16_t mv = _board->getBattMilliVolts();
++  if (mv > 0) {
++    snprintf(tmp, sizeof(tmp), "CR%d %.1fV", _node_prefs->cr, mv / 1000.0f);
++  } else {
++    snprintf(tmp, sizeof(tmp), "CR%d USB", _node_prefs->cr);
++  }
++  drawScrollLine(0, 30, w, tmp, elapsed);
++
++  // Line 5: firmware version + build date (y=40) - scrolls
++  snprintf(tmp, sizeof(tmp), "%s", _version_info);
++  drawScrollLine(0, 40, w, tmp, elapsed);
++}
++
++void UITask::loop() {
++  // C6L button is on the I2C expander (PI4IO P0), not a GPIO pin
++  if (millis() >= _next_read) {
++    if (board.isButtonPressed()) {
++      if (!_display->isOn()) {
++        _display->turnOn();
++        _started_at = millis();   // restart the marquee from the beginning
++      }
++      _auto_off = millis() + AUTO_OFF_MILLIS;
++    }
++    _next_read = millis() + 200;
++  }
++
++  if (_display->isOn()) {
++    if (millis() >= _next_refresh) {
++      _display->startFrame();
++      renderCurrScreen();
++      _display->endFrame();
++      _next_refresh = millis() + REFRESH_MILLIS;
++    }
++    if (millis() > _auto_off) {
++      _display->turnOff();
++    }
++  }
++}
+diff --git a/variants/m5stack_unit_c6l/repeater/UITask.h b/variants/m5stack_unit_c6l/repeater/UITask.h
+new file mode 100644
+index 0000000..32da3d4
+--- /dev/null
++++ b/variants/m5stack_unit_c6l/repeater/UITask.h
+@@ -0,0 +1,27 @@
++// C6L-specific repeater UITask header (64x48 SSD1306).
++// Same public API as examples/simple_repeater/UITask.h, plus the horizontal
++// marquee helper used because 64 px only fits ~10 characters per line.
++#pragma once
++
++#include <helpers/ui/DisplayDriver.h>
++#include <helpers/CommonCLI.h>
++
++class UITask {
++  mesh::MainBoard* _board;
++  DisplayDriver* _display;
++  unsigned long _next_read, _next_refresh, _auto_off;
++  int _prevBtnState;
++  NodePrefs* _node_prefs;
++  char _version_info[32];
++  unsigned long _powering_off_at = 0;
++  unsigned long _started_at = 0;
++
++  void renderCurrScreen();
++  void drawScrollLine(int x, int y, int avail, const char* text, unsigned long elapsed);
++
++public:
++  UITask(mesh::MainBoard& board, DisplayDriver& display) : _board(&board), _display(&display) { _next_read = _next_refresh = 0; }
++  void begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version);
++
++  void loop();
++};
+diff --git a/variants/m5stack_unit_c6l/target.cpp b/variants/m5stack_unit_c6l/target.cpp
+new file mode 100644
+index 0000000..18fa057
+--- /dev/null
++++ b/variants/m5stack_unit_c6l/target.cpp
+@@ -0,0 +1,41 @@
++#include <Arduino.h>
++#include "target.h"
++
++M5StackUnitC6LBoard board;
++
++#if defined(P_LORA_SCLK)
++  SPIClass spi(0);  // Not static - shared with the SSD1306 display
++  bool spi_initialized = false;  // Track SPI state for display lazy init
++  RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY, spi);
++#else
++  RADIO_CLASS radio = new Module(P_LORA_NSS, P_LORA_DIO_1, P_LORA_RESET, P_LORA_BUSY);
++#endif
++
++WRAPPER_CLASS radio_driver(radio, board);
++
++ESP32RTCClock fallback_clock;
++AutoDiscoverRTCClock rtc_clock(fallback_clock);
++SensorManager sensors;
++
++#ifdef DISPLAY_CLASS
++  DISPLAY_CLASS display(&spi, DISPLAY_WIDTH, DISPLAY_HEIGHT,
++                        DISPLAY_DC, DISPLAY_RST, DISPLAY_CS);
++#endif
++
++bool radio_init() {
++  fallback_clock.begin();
++  rtc_clock.begin(Wire);
++
++#if defined(P_LORA_SCLK)
++  spi.begin(P_LORA_SCLK, P_LORA_MISO, P_LORA_MOSI);
++  spi_initialized = true;  // Mark SPI ready for display
++  return radio.std_init(&spi);
++#else
++  return radio.std_init();
++#endif
++}
++
++mesh::LocalIdentity radio_new_identity() {
++  RadioNoiseListener rng(radio);
++  return mesh::LocalIdentity(&rng);  // create new random identity
++}
+diff --git a/variants/m5stack_unit_c6l/target.h b/variants/m5stack_unit_c6l/target.h
+index 0a959b9..bd07cf7 100644
+--- a/variants/m5stack_unit_c6l/target.h
++++ b/variants/m5stack_unit_c6l/target.h
+@@ -2,17 +2,27 @@
+ 
+ #define RADIOLIB_STATIC_ONLY 1
+ #include <RadioLib.h>
+-#include <UnitC6LBoard.h>
++#include <M5StackUnitC6LBoard.h>
+ #include <helpers/radiolib/RadioLibWrappers.h>
+ #include <helpers/ESP32Board.h>
+ #include <helpers/radiolib/CustomSX1262Wrapper.h>
+ #include <helpers/AutoDiscoverRTCClock.h>
+ #include <helpers/SensorManager.h>
+ 
+-extern UnitC6LBoard board;
++#ifdef DISPLAY_CLASS
++  #include <helpers/ui/SSD1306SPIDisplay.h>
++  extern DISPLAY_CLASS display;
++#endif
++
++#if defined(P_LORA_SCLK)
++  extern SPIClass spi;
++  extern bool spi_initialized;
++#endif
++
++extern M5StackUnitC6LBoard board;
+ extern WRAPPER_CLASS radio_driver;
+ extern AutoDiscoverRTCClock rtc_clock;
+ extern SensorManager sensors;
+ 
+ bool radio_init();
+-mesh::LocalIdentity radio_new_identity();
+\ No newline at end of file
++mesh::LocalIdentity radio_new_identity();

@@ -17,6 +17,7 @@ def merge_bin_action(source, target, env):
         "$ESP32_APP_OFFSET",
         source[0].get_abspath(),
     ]
+    flash_images = [f'"{img}"' if img.startswith("/") else img for img in flash_images]
     merge_cmd = " ".join(
         [
             '"$PYTHONEXE"',
@@ -24,8 +25,8 @@ def merge_bin_action(source, target, env):
             "--chip",
             board_config.get("build.mcu", "esp32"),
             "merge_bin",
-            "-o",
-            merged_bin,
+            "--output",
+            f'"{merged_bin}"',
             "--flash_mode",
             board_config.get("build.flash_mode", "dio"),
             "--flash_freq",

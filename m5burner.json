@@ -1,0 +1,47 @@
+{
+    "name": "MeshCore Unit C6L",
+    "description": "MeshCore v1.18.0 for the M5Stack Unit C6L (ESP32-C6 + SX1262). Correct hardware definitions (PI4IO expander, RF switch/LNA, TCXO 3.0V), SSD1306 64x48 SPI display with scrolling UI, USB-CDC console. Includes Repeater, Companion Radio (USB and BLE) and Room Server modes.",
+    "keywords": "MeshCore,LoRa,Mesh,Radio,Repeater,Room,ESP32-C6,C6L,M5Stack",
+    "author": "Cassio Fiorin",
+    "repository": "https://github.com/cassiofiorin/C6L-Meshcore",
+    "firmware_category": [
+        {
+            "Repeater": {
+                "path": "firmware_repeater",
+                "device": [
+                    "M5Stack Unit C6L"
+                ],
+                "default_baud": 921600
+            }
+        },
+        {
+            "Companion Radio USB": {
+                "path": "firmware_companion_radio_usb",
+                "device": [
+                    "M5Stack Unit C6L"
+                ],
+                "default_baud": 921600
+            }
+        },
+        {
+            "Companion Radio BLE": {
+                "path": "firmware_companion_radio",
+                "device": [
+                    "M5Stack Unit C6L"
+                ],
+                "default_baud": 921600
+            }
+        },
+        {
+            "Room Server": {
+                "path": "firmware_room_server",
+                "device": [
+                    "M5Stack Unit C6L"
+                ],
+                "default_baud": 921600
+            }
+        }
+    ],
+    "version": "1.18.0",
+    "framework": "PlatformIO Arduino"
+}
