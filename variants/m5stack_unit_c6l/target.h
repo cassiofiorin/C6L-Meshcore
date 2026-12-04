@@ -11,7 +11,7 @@
 
 #ifdef DISPLAY_CLASS
   #include <helpers/ui/SSD1306SPIDisplay.h>
-  #include <helpers/ui/server/UITask.h>
+  #include <repeater/UITask.h>   // C6L layout: five lines on the 64x48 panel
   extern DISPLAY_CLASS display;
   extern UITask ui_task;
 #endif
