@@ -1,0 +1,67 @@
+name: Unit C6L checks
+
+# Focused CI for this fork: the upstream native unit tests (the `native` and
+# `native_kiss_modem` envs) plus a build of the M5Stack Unit C6L repeater, which
+# is the target this package is about. The marquee scroll math has its own tests,
+# but they live in the display PR branch, not in this tree.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'examples/**'
+      - 'variants/m5stack_unit_c6l/**'
+      - 'test/**'
+      - 'platformio.ini'
+      - '.github/workflows/c6l-checks.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'examples/**'
+      - 'variants/m5stack_unit_c6l/**'
+      - 'test/**'
+      - 'platformio.ini'
+      - '.github/workflows/c6l-checks.yml'
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO Core
+        run: pip install platformio
+
+      - name: Run unit tests
+        run: pio test -e native -e native_kiss_modem -v
+
+  build-repeater:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO Core
+        run: pip install platformio
+
+      - name: Build the Unit C6L repeater
+        # -t mergebin also produces the single-file image the flashers want
+        run: pio run -e m5stack_unit_c6l_repeater -t mergebin
+
+      - name: Upload the merged image
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshcore-unit-c6l-repeater
+          path: |
+            .pio/build/m5stack_unit_c6l_repeater/*-merged.bin
+            .pio/build/m5stack_unit_c6l_repeater/firmware.bin
+          if-no-files-found: error
