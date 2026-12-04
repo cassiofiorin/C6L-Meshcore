@@ -55,13 +55,15 @@ jobs:
 
       - name: Build the Unit C6L repeater
         # -t mergebin also produces the single-file image the flashers want
-        run: pio run -e m5stack_unit_c6l_repeater -t mergebin
+        # Environment names come from variants/m5stack_unit_c6l/platformio.ini and
+        # keep the upstream spelling: PlatformIO env names are case-sensitive.
+        run: pio run -e M5Stack_Unit_C6L_repeater -t mergebin
 
       - name: Upload the merged image
         uses: actions/upload-artifact@v4
         with:
           name: meshcore-unit-c6l-repeater
           path: |
-            .pio/build/m5stack_unit_c6l_repeater/*-merged.bin
-            .pio/build/m5stack_unit_c6l_repeater/firmware.bin
+            .pio/build/M5Stack_Unit_C6L_repeater/*-merged.bin
+            .pio/build/M5Stack_Unit_C6L_repeater/firmware.bin
           if-no-files-found: error
